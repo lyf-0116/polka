@@ -17,10 +17,44 @@ function mutate(str, req) {
 	req.path = req.path.substring(str.length) || '/';
 }
 
+const METHOD_ORDER = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'CONNECT', 'TRACE'];
+
+function payloadFor(data, code) {
+	if (Buffer.isBuffer(data)) return data;
+	return Buffer.from(data == null ? http.STATUS_CODES[code] : String(data));
+}
+
+function writePlain(res, code, data, headers) {
+	const payload = payloadFor(data, code);
+	if (res.headersSent || res.finished) return res.end(payload);
+
+	res.statusCode = code;
+	if (headers) {
+		for (const key in headers) res.setHeader(key, headers[key]);
+	}
+	if (typeof res.getHeader === 'function' && res.getHeader('content-type') == null) {
+		res.setHeader('Content-Type', 'text/plain');
+	}
+	res.setHeader('Content-Length', payload.length);
+	return res.end(payload);
+}
+
 function onError(err, req, res, next) {
-	let code = (res.statusCode = err.code || err.status || 500);
-	if (typeof err === 'string' || Buffer.isBuffer(err)) res.end(err);
-	else res.end(err.message || http.STATUS_CODES[code]);
+	let code = err.code || err.status || 500;
+	let data;
+	if (typeof err === 'string' || Buffer.isBuffer(err)) data = err;
+	else data = err.message || http.STATUS_CODES[code];
+	return writePlain(res, code, data);
+}
+
+function onNoMatch(req, res) {
+	const allowed = req.allowedMethods;
+	if (Array.isArray(allowed) && allowed.length) {
+		return writePlain(res, 405, http.STATUS_CODES[405], {
+			Allow: allowed.join(', ')
+		});
+	}
+	return writePlain(res, 404, http.STATUS_CODES[404]);
 }
 
 class Polka extends Router {
@@ -33,7 +67,33 @@ class Polka extends Router {
 		this.server = opts.server;
 		this.handler = this.handler.bind(this);
 		this.onError = opts.onError || onError; // catch-all handler
-		this.onNoMatch = opts.onNoMatch || this.onError.bind(null, { code:404 });
+		this.onNoMatch = opts.onNoMatch || onNoMatch;
+	}
+
+	allowedMethods(pathname, currentMethod) {
+		const allowed = [];
+		const methods = Object.keys(this.routes);
+
+		for (let i = 0; i < methods.length; i++) {
+			const method = methods[i];
+			if (method === currentMethod) continue;
+			if (!this.find(method, pathname)) continue;
+
+			if (method === '*') return METHOD_ORDER.slice();
+			const name = method.toUpperCase();
+			if (allowed.indexOf(name) === -1) allowed.push(name);
+		}
+
+		if (allowed.indexOf('GET') !== -1 && allowed.indexOf('HEAD') === -1) {
+			allowed.splice(allowed.indexOf('GET') + 1, 0, 'HEAD');
+		}
+		return allowed.sort((a, b) => {
+			let ai = METHOD_ORDER.indexOf(a);
+			let bi = METHOD_ORDER.indexOf(b);
+			if (ai === -1) ai = METHOD_ORDER.length;
+			if (bi === -1) bi = METHOD_ORDER.length;
+			return ai - bi || (a < b ? -1 : a > b ? 1 : 0);
+		});
 	}
 
 	add(method, pattern, ...fns) {
@@ -82,6 +142,16 @@ class Polka extends Router {
 		} else if (this.apps[base] !== void 0) {
 			mutate(base, req); info.pathname=req.path; //=> updates
 			fns.push(this.apps[base].handler.bind(null, req, res, info));
+		} else {
+			if (req.method === 'HEAD') {
+				const getRoute = this.find('GET', info.pathname);
+				if (getRoute) {
+					obj = getRoute;
+					fns = obj.handlers;
+					req.params = obj.params;
+				}
+			}
+			if (!obj) req.allowedMethods = this.allowedMethods(info.pathname, req.method);
 		}
 		fns.push(this.onNoMatch);
 		// Grab addl values from `info`

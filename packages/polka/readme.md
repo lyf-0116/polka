@@ -103,6 +103,8 @@ A handler when no route definitions were matched. Change this if you don't like 
 
 Its signature is `(req, res)` and requires that you terminate the response.
 
+The default fallback separates an unknown path from an unsupported method. When the path matches a registered pattern but the request method has no route, Polka returns `405 Method Not Allowed` with an `Allow` header listing the available methods. A `HEAD` request uses an explicit `HEAD` route when one exists; otherwise it uses the matching `GET` route. A path with no matching pattern still returns `404`. A custom `onNoMatch` handler replaces the default response, and receives `req.allowedMethods` with the detected methods when method information is available.
+
 
 ### use(base, ...fn)
 
@@ -169,7 +171,7 @@ If the `req.url` is not immediately matched, Polka will look for sub-application
 
 > **Note:** Any middleware defined within a sub-application is run _after_ the main app's (aka, global) middleware and _before_ the sub-application's route handler.
 
-At the end of the loop, if a middleware hasn't yet terminated the response (or thrown an error), the route handler will be executed, if found &mdash; otherwise a `(404) Not found` response is returned, configurable via [`options.onNoMatch`](#optionsonnomatch).
+At the end of the loop, if a middleware hasn't yet terminated the response (or thrown an error), the route handler will be executed, if found &mdash; otherwise Polka returns `404 Not Found` for an unknown path or `405 Method Not Allowed` for a known path with an unsupported method, configurable via [`options.onNoMatch`](#optionsonnomatch).
 
 #### req
 Type: `IncomingMessage`

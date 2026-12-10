@@ -42,9 +42,9 @@ The `statusCode` for your response.
 Type: `String`<br>
 Default: `''`
 
-The `body` for your response. Defaults to the `statusText` for the given `statusCode`.
+The `body` for your response. Defaults to the `statusText` for the given `statusCode`. Strings are sent as `text/plain`; Buffers use `application/octet-stream`, and plain objects are serialized as JSON with `application/json;charset=utf-8`. An explicit `Content-Type` header or an existing response header takes precedence.
 
-> **Important:** You are responsible for ensure your `data` is a string! <br>For inferred `Content-Type`s and response-casting, check out [`@polka/send-type`][send-type] instead!
+`send` always writes a byte-accurate `Content-Length`. For streams and richer response detection, use [`@polka/send-type`][send-type] instead.
 
 #### headers
 Type: `Object`<br>
